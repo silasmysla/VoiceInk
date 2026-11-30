@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +34,7 @@ jobs:
           defaults read "$APP/Contents/Info" CFBundleShortVersionString
           defaults read "$APP/Contents/Info" CFBundleIdentifier
           codesign -dv "$APP"
+          lipo -archs "$APP/Contents/MacOS/VoiceInk"
           ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/VoiceInk.zip"
           ls -la "$RUNNER_TEMP/VoiceInk.zip"
 
