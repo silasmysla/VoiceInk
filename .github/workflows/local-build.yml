@@ -1,0 +1,73 @@
+name: Local build (make local)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [local-build-v2.31]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            arch: arm64
+          - os: macos-26-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode 26
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1 || true)
+          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1); fi
+          echo "Using $XC"
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          swift --version
+      - name: Build using the upstream local-build target
+        run: make local LOCAL_CODESIGN_IDENTITY=-
+      - name: Verify and package installer
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          APP="$HOME/Downloads/VoiceInk.app"
+          PLIST="$APP/Contents/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")" = 2.31
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")" = com.prakashjoshipax.VoiceInk
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv "$APP"
+          lipo -verify_arch "$EXPECTED_ARCH" "$APP/Contents/MacOS/VoiceInk"
+          lipo -archs "$APP/Contents/MacOS/VoiceInk"
+          STAGE="$RUNNER_TEMP/stage"
+          mkdir -p "$STAGE"
+          ditto "$APP" "$STAGE/VoiceInk.app"
+          ln -s /Applications "$STAGE/Applications"
+          DMG="$RUNNER_TEMP/VoiceInk-2.31-$EXPECTED_ARCH.dmg"
+          hdiutil create -volname 'VoiceInk 2.31' -srcfolder "$STAGE" -format UDZO "$DMG"
+          hdiutil verify "$DMG"
+          MOUNT="$RUNNER_TEMP/mount"
+          mkdir -p "$MOUNT"
+          hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" "$DMG"
+          trap 'hdiutil detach "$MOUNT"' EXIT
+          test "$(readlink "$MOUNT/Applications")" = /Applications
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$MOUNT/VoiceInk.app/Contents/Info.plist")" = 2.31
+          codesign --verify --deep --strict --verbose=2 "$MOUNT/VoiceInk.app"
+          lipo -verify_arch "$EXPECTED_ARCH" "$MOUNT/VoiceInk.app/Contents/MacOS/VoiceInk"
+          hdiutil detach "$MOUNT"
+          trap - EXIT
+          shasum -a 256 "$DMG"
+          ls -l "$DMG"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VoiceInk-local-v2.31-${{ matrix.arch }}
+          path: ${{ runner.temp }}/VoiceInk-2.31-${{ matrix.arch }}.dmg
+          retention-days: 7
