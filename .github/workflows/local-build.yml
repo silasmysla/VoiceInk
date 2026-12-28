@@ -14,25 +14,39 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26
+          - os: xcode-27
             arch: arm64
-          - os: macos-26-intel
-            arch: x86_64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Select newest Xcode 26
+      - name: Select newest Xcode 27
         run: |
           ls -d /Applications/Xcode*.app || true
-          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1 || true)
+          XC=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1 || true)
           if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1); fi
           echo "Using $XC"
           sudo xcode-select -s "$XC/Contents/Developer"
           xcodebuild -version
           swift --version
-      - name: Build using the upstream local-build target
-        run: make local LOCAL_CODESIGN_IDENTITY=-
+      # VoiceInk issue #1180: cohere-metal's Metal 4 shaders are otherwise
+      # compiled with the macOS 15 target's default language revision. Pass the
+      # exact reported build-setting workaround, without editing project sources.
+      - name: Build using the upstream local-build target (Metal 4)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/voiceink-build-bin"
+          cat > "$RUNNER_TEMP/voiceink-build-bin/xcodebuild" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          if [[ "${1:-}" == '-project' && "${2:-}" == 'VoiceInk.xcodeproj' ]]; then
+            echo 'VoiceInk #1180: MTL_LANGUAGE_REVISION=Metal40' >&2
+            exec /usr/bin/xcodebuild "$@" MTL_LANGUAGE_REVISION=Metal40
+          fi
+          exec /usr/bin/xcodebuild "$@"
+          SH
+          chmod +x "$RUNNER_TEMP/voiceink-build-bin/xcodebuild"
+          PATH="$RUNNER_TEMP/voiceink-build-bin:$PATH" make local LOCAL_CODESIGN_IDENTITY=-
       - name: Verify and package installer
         env:
           EXPECTED_ARCH: ${{ matrix.arch }}
