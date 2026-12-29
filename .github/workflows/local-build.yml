@@ -14,25 +14,29 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-26-intel
+          - os: macos-15
             arch: arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Select newest Xcode 26
+      - name: Preflight native ARM64 with Xcode 26.3
         run: |
-          ls -d /Applications/Xcode*.app || true
-          XC=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | grep -v -i beta | sort -V | tail -1 || true)
-          if [ -z "$XC" ]; then XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1); fi
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          XC=/Applications/Xcode_26.3.app
+          test -d "$XC"
           echo "Using $XC"
           sudo xcode-select -s "$XC/Contents/Developer"
           xcodebuild -version
           swift --version
+          xcrun --sdk macosx --show-sdk-version
+          if ! xcrun --find metal; then xcodebuild -downloadComponent MetalToolchain; fi
+          xcrun --find metal
       # VoiceInk issue #1180: cohere-metal's Metal 4 shaders are otherwise
       # compiled with the macOS 15 target's default language revision. Pass the
       # exact reported build-setting workaround, without editing project sources.
-      - name: Cross-build ARM64 using the upstream local-build target (Metal 4)
+      - name: Build native ARM64 using the upstream local-build target (Metal 4)
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/voiceink-build-bin"
@@ -40,8 +44,8 @@ jobs:
           #!/bin/bash
           set -euo pipefail
           if [[ "${1:-}" == '-project' && "${2:-}" == 'VoiceInk.xcodeproj' ]]; then
-            echo 'ARM64 target; VoiceInk #1180: MTL_LANGUAGE_REVISION=Metal40' >&2
-            exec /usr/bin/xcodebuild "$@" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO MTL_LANGUAGE_REVISION=Metal40
+            echo 'Native ARM64; VoiceInk #1180: MTL_LANGUAGE_REVISION=Metal40' >&2
+            exec /usr/bin/xcodebuild "$@" MTL_LANGUAGE_REVISION=Metal40
           fi
           exec /usr/bin/xcodebuild "$@"
           SH
